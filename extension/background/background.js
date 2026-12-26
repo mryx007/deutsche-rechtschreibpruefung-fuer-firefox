@@ -2013,17 +2013,43 @@ if (typeof browser !== "undefined" && browser.storage?.local) {
   });
 }
 
+// Alle Erweiterungen teilen sich in Firefox einen Prozess. Lange Prüfungen geben
+// deshalb regelmäßig ab und enden, sobald sie überholt oder abgebrochen sind.
+const CHECK_SLICE_MS = 12;
+const activeChecks = new Map();
+
+function yieldToEventLoop() {
+  return new Promise(resolve => setTimeout(resolve, 0));
+}
+
+function getFrameKey(sender) {
+  return `${sender?.tab?.id ?? ""}:${sender?.frameId ?? ""}:`;
+}
+
 browser.runtime.onMessage.addListener((req, sender, sendResponse) => {
   const checkCase = typeof req?.checkCase === "boolean" ? req.checkCase : currentCheckCase;
 
   if (req?.action === "check_text" || req?.action === "check_sentence") {
+    const checkKey = req.fieldId === undefined ? null : getFrameKey(sender) + req.fieldId;
+    const check = {};
+    if (checkKey) activeChecks.set(checkKey, check);
+    const isCancelled = () => checkKey !== null && activeChecks.get(checkKey) !== check;
     (async () => {
       try {
         const eng = await getEngine();
         const text = req.text || req.sentence || "";
         const errors = [];
         const tokens = await getGermanCheckTokens(text);
+        let sliceStart = performance.now();
         for (const tok of tokens) {
+          if (performance.now() - sliceStart >= CHECK_SLICE_MS) {
+            await yieldToEventLoop();
+            sliceStart = performance.now();
+          }
+          if (isCancelled()) {
+            sendResponse({ errors: [], cancelled: true });
+            return;
+          }
           if (!eng.isCorrect(tok.word, tok.isFirstWord, checkCase)) {
             const isNounSignal = detectNounSignal(text, tok.start);
             const quick = eng.collectCandidates(tok.word, tok.isFirstWord, 5, isNounSignal).map(c => c.word);
@@ -2041,9 +2067,17 @@ browser.runtime.onMessage.addListener((req, sender, sendResponse) => {
         sendResponse({ errors });
       } catch (err) {
         sendResponse({ errors: [] });
+      } finally {
+        if (checkKey && !isCancelled()) activeChecks.delete(checkKey);
       }
     })();
     return true;
+  }
+
+  if (req?.action === "cancel_checks") {
+    const frameKey = getFrameKey(sender);
+    for (const key of activeChecks.keys()) if (key.startsWith(frameKey)) activeChecks.delete(key);
+    return false;
   }
 
   if (req?.action === "check_context") {

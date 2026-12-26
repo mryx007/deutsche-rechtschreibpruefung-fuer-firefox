@@ -166,6 +166,13 @@ node tests/test_sentences_suite.js
 
 ## Changelog
 
+### Version 1.2.7
+Enthält alle Änderungen seit 1.2.4.
+- **Kein Einfrieren mehr bei Quellcode:** Userskripte (z. B. auf Greasy Fork), Code-Editoren und codeähnliche Texte werden nicht mehr als deutscher Text geprüft.
+- **Lange Prüfungen blockieren Firefox nicht mehr:** Sie geben regelmäßig Rechenzeit ab und werden beim Verlassen der Seite abgebrochen.
+- **Genauere Unterstreichungen:** Zeilenumbruch, Silbentrennung und einzeilige Felder werden exakter vom echten Eingabefeld übernommen.
+- **Keine überstehenden Linien:** Markierungen werden in scrollbaren Bereichen auf den sichtbaren Teil zugeschnitten.
+
 ### Version 1.2.4
 - **Passendere Vorschläge:** Satzkontext und Ähnlichkeit zum geschriebenen Wort werden besser gewichtet.
 - **Groß-/Kleinschreibung:** Schreibweisen werden im Kontext bewertet; doppelte Varianten belegen keinen zusätzlichen Vorschlagsplatz.

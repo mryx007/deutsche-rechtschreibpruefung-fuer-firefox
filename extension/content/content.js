@@ -520,7 +520,10 @@
     'fontKerning', 'fontOpticalSizing', 'fontFeatureSettings', 'fontVariationSettings',
     'lineHeight', 'letterSpacing', 'wordSpacing', 'textAlign', 'textAlignLast',
     'textIndent', 'textTransform', 'direction', 'unicodeBidi', 'writingMode', 'textOrientation',
-    'wordBreak', 'overflowWrap', 'tabSize'
+    'wordBreak', 'overflowWrap', 'tabSize',
+    // Beeinflussen den Zeilenumbruch: ohne sie bricht der Spiegel anders um als das echte Feld
+    'hyphens', 'hyphenateCharacter', 'hyphenateLimitChars', 'lineBreak', 'textWrapStyle',
+    'textRendering', 'fontSizeAdjust', 'fontSynthesis', 'textSizeAdjust'
   ];
 
   const inputResizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver((entries) => {
@@ -625,6 +628,10 @@
       overlay.className = `sc-mirror-overlay ${input.tagName === "INPUT" ? "sc-mirror-overlay-input" : "sc-mirror-overlay-textarea"}`;
       meta.overlay = overlay;
       inputResizeObserver?.observe(input);
+    }
+    // Nur einmal pro Feld registrieren, nicht bei jeder Neuerstellung des Spiegels
+    if (!meta.scrollListenerAttached) {
+      meta.scrollListenerAttached = true;
       input.addEventListener("scroll", () => {
         if (meta.overlay) {
           meta.overlay.scrollTop = input.scrollTop;
@@ -638,6 +645,36 @@
       meta.overlayPositionKey = "";
     }
     return meta.overlay;
+  }
+
+  // Schneidet den Spiegel auf den Bereich zu, der durch scrollbare/überlaufende
+  // Elternelemente tatsächlich sichtbar ist (sonst bliebe die Linie über anderen Inhalten stehen).
+  function computeOverlayClip(input, rect, inputStyle) {
+    if (inputStyle.position === "fixed") return "none";
+    let top = rect.top, left = rect.left, right = rect.right, bottom = rect.bottom;
+    let node = input.parentElement || input.getRootNode?.().host || null;
+    while (node && node !== document.documentElement) {
+      const s = window.getComputedStyle(node);
+      if (s.overflowX !== "visible" || s.overflowY !== "visible") {
+        const r = node.getBoundingClientRect();
+        if (s.overflowX !== "visible") {
+          left = Math.max(left, r.left + node.clientLeft);
+          right = Math.min(right, r.left + node.clientLeft + node.clientWidth);
+        }
+        if (s.overflowY !== "visible") {
+          top = Math.max(top, r.top + node.clientTop);
+          bottom = Math.min(bottom, r.top + node.clientTop + node.clientHeight);
+        }
+      }
+      if (s.position === "fixed") break;
+      node = node.parentElement || node.getRootNode?.().host || null;
+    }
+    const t = Math.max(0, top - rect.top);
+    const l = Math.max(0, left - rect.left);
+    const r = Math.max(0, rect.right - right);
+    const b = Math.max(0, rect.bottom - bottom);
+    if (!t && !l && !r && !b) return "none";
+    return `inset(${t}px ${r}px ${b}px ${l}px)`;
   }
 
   function positionOverlay(input, meta) {
@@ -657,8 +694,9 @@
 
     const isSingleLineInput = input.tagName === "INPUT";
     const styleValues = MIRROR_STYLE_PROPS.map(prop => style[prop] ?? "");
+    const clip = isHidden ? "none" : computeOverlayClip(input, rect, style);
     const positionKey = [
-      isHidden, isSingleLineInput, input.wrap || "", rect.top, rect.left, rect.width, rect.height,
+      isHidden, clip, isSingleLineInput, input.wrap || "", rect.top, rect.left, rect.width, rect.height,
       input.offsetWidth, input.clientWidth, input.offsetHeight, input.clientHeight, ...styleValues
     ].join("\u0000");
 
@@ -680,6 +718,7 @@
     meta.overlay.style.setProperty("left", `${rect.left}px`, "important");
     meta.overlay.style.setProperty("width", `${rect.width}px`, "important");
     meta.overlay.style.setProperty("height", `${rect.height}px`, "important");
+    meta.overlay.style.setProperty("clip-path", clip, "important");
 
     if (isSingleLineInput) {
       meta.overlay.style.alignItems = "center";
@@ -698,6 +737,9 @@
     MIRROR_STYLE_PROPS.forEach((prop, index) => {
       if (styleValues[index] !== undefined) meta.overlay.style[prop] = styleValues[index];
     });
+    // Silbentrennung (hyphens: auto) braucht die Sprache, sonst bricht der Spiegel anders um
+    const lang = input.lang || input.closest?.("[lang]")?.lang || document.documentElement.lang || "";
+    if (lang) meta.overlay.lang = lang; else meta.overlay.removeAttribute("lang");
 
     if (!isSingleLineInput) {
       const scrollbarWidth = input.offsetWidth - input.clientWidth - (parseFloat(style.borderLeftWidth) || 0) - (parseFloat(style.borderRightWidth) || 0);
@@ -755,7 +797,17 @@
       fragment.appendChild(document.createTextNode(val.slice(lastIndex)));
     }
 
-    meta.overlay.appendChild(fragment);
+    if (input.tagName === "INPUT") {
+      // Im Flex-Container würde jeder Textabschnitt ein eigenes Flex-Item (kein Kerning,
+      // Leerzeichen-Sonderfälle) -> Text und Markierungen in EIN Element packen, damit
+      // der Text exakt wie im echten Feld als normale Inline-Zeile gesetzt wird.
+      const inner = document.createElement("div");
+      inner.className = "sc-mirror-inner";
+      inner.appendChild(fragment);
+      meta.overlay.appendChild(inner);
+    } else {
+      meta.overlay.appendChild(fragment);
+    }
     meta.overlay.scrollTop = input.scrollTop;
     meta.overlay.scrollLeft = input.scrollLeft;
   }
@@ -1138,6 +1190,17 @@
     }
   }
 
+  // Quellcode (z. B. Userskripte auf Greasy Fork) ist kein deutscher Text: Jeder
+  // Bezeichner gälte als Fehler und die Vorschlagssuche liefe minutenlang.
+  function isSourceCode(el, text) {
+    if (el.closest?.(".ace_editor, .CodeMirror, .cm-editor, .monaco-editor")) return true;
+    if (/^[ \t]*(?:\/\/|\/\*)[ \t]*==User(?:Script|Style)==/mu.test(text)) return true;
+    const lines = text.split(/\r?\n/).filter(line => line.trim());
+    if (lines.length < 10) return false;
+    const codeLines = lines.filter(line => /[{};]\s*$|^\s*(?:\/\/|\/\*|<\/?[a-z][^>]*>)|=>/iu.test(line)).length;
+    return codeLines / lines.length >= 0.35;
+  }
+
   async function scanField(el) {
     if (!el?.isConnected) return;
     const meta = getInputMeta(el);
@@ -1145,7 +1208,7 @@
     const revision = meta.revision;
     const request = ++meta.spellingRequest;
 
-    if (!text.trim() || text.length < 2) {
+    if (!text.trim() || text.length < 2 || isSourceCode(el, text)) {
       meta.errors = [];
       meta.lastText = text;
       renderField(el, meta);
@@ -1153,7 +1216,8 @@
     }
 
     try {
-      const res = await browser.runtime.sendMessage({ action: "check_text", text });
+      const res = await browser.runtime.sendMessage({ action: "check_text", text, fieldId: meta.fieldId });
+      if (res?.cancelled) return;
       // Nur die neueste Antwort für exakt diese Feldrevision darf rendern.
       if (!el.isConnected || meta.revision !== revision ||
           meta.spellingRequest !== request || readFieldText(el) !== text) return;
@@ -1187,6 +1251,7 @@
     try {
       while (el.isConnected && !meta.isComposing) {
         const text = readFieldText(el);
+        if (isSourceCode(el, text)) break;
         const sentences = getContextSentences(text);
         if (meta.contextSentences.size > Math.max(200, sentences.length)) {
           const currentTexts = new Set(sentences.map(item => item.text));
@@ -1503,6 +1568,11 @@
     if (activeMenu && scrollMovesMenuAnchor(event)) closeMenu();
     scheduleOverlayPositions();
   }
+
+  // Beim Verlassen der Seite (z. B. Formular absenden) laufende Prüfungen abbrechen.
+  window.addEventListener("pagehide", () => {
+    try { browser.runtime.sendMessage({ action: "cancel_checks" }).catch(() => {}); } catch {}
+  });
 
   window.addEventListener("resize", onWindowScrollOrResize, { passive: true });
   window.addEventListener("scroll", onWindowScrollOrResize, { passive: true, capture: true });

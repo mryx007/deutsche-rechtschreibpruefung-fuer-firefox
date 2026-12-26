@@ -67,8 +67,24 @@
   z-index: 2147483646 !important;
 }
 
-.sc-mirror-overlay-textarea { white-space: pre-wrap !important; word-wrap: break-word !important; }
-.sc-mirror-overlay-input    { white-space: pre !important;      word-wrap: normal !important; }
+/* overflow-wrap/word-break werden per JS vom echten Feld übernommen */
+.sc-mirror-overlay-textarea { white-space: pre-wrap !important; }
+.sc-mirror-overlay-input    { white-space: pre !important; }
+
+/* Einzeiliger Text im <input>-Spiegel: eine normale Inline-Zeile als einziges Flex-Item */
+.sc-mirror-inner {
+  flex: 0 0 auto !important;
+  white-space: pre !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  color: transparent !important;
+  font: inherit !important;
+  letter-spacing: inherit !important;
+  word-spacing: inherit !important;
+  text-indent: inherit !important;
+}
 
 /* Floating Suggestion Menu Popup */
 .sc-suggestion-menu {

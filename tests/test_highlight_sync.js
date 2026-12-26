@@ -29,7 +29,7 @@ function functionSource(name) {
 function compile(name, dependencies = {}) {
   const names = Object.keys(dependencies);
   const values = Object.values(dependencies);
-  return Function(...names, `return (${functionSource(name)});`)(...values);
+  return Function(...names, `return (${functionSource(name)}\n);`)(...values);
 }
 
 function deferred() {
@@ -197,6 +197,13 @@ async function main() {
   invalidateFieldText({ kind: "input" }, retained, "ein versteeX gutes Buch");
   assert.strictEqual(retained.errors.length, 0, "extending the marked word invalidates that underline");
 
+  const isSourceCode = compile("isSourceCode");
+  const userscript = "// ==UserScript==\n// @name Test\n// ==/UserScript==\nconst a = 1;";
+  const prose = "Gestern waren wir in Hamburg.\n- Milch kaufen;\n- Brot und Käse\nBis bald!\n".repeat(5);
+  assert.strictEqual(isSourceCode({}, userscript), true, "userscripts are recognised as source code");
+  assert.strictEqual(isSourceCode({}, "a {\n  color: red;\n}\n".repeat(5)), true, "code without a header is recognised");
+  assert.strictEqual(isSourceCode({}, prose), false, "German prose and lists are still checked");
+
   const pending = [];
   const browser = {
     runtime: {
@@ -216,6 +223,7 @@ async function main() {
   };
   const field = { isConnected: true, value: "verstee" };
   const scanField = compile("scanField", {
+    isSourceCode,
     suggestionContextKey: compile("suggestionContextKey"),
     sameError: compile("sameError"),
     prepareFieldSuggestions: () => {},
@@ -247,6 +255,15 @@ async function main() {
   await olderSameTextScan;
   assert.strictEqual(asyncMeta.errors.length, 1, "older same-text request cannot overwrite the newest result");
   assert.strictEqual(rendered, 1);
+
+  const cancelledScan = scanField(field);
+  pending.shift().resolve({ errors: [], cancelled: true });
+  await cancelledScan;
+  assert.strictEqual(asyncMeta.errors.length, 1, "a cancelled check does not clear existing underlines");
+  field.value = userscript;
+  await scanField(field);
+  assert.strictEqual(pending.length, 0, "source code is never sent to the spellchecker");
+  assert.strictEqual(asyncMeta.errors.length, 0);
 
   const suggestionContextKey = compile("suggestionContextKey");
   const suggestionRequests = [];
@@ -283,6 +300,7 @@ async function main() {
   const contextField = { isConnected: true, value: "Das ist gut. Du seit hier.", selectionStart: 25 };
   const checkedSentences = [];
   const scanContextField = compile("scanContextField", {
+    isSourceCode,
     getInputMeta: () => contextMeta, readFieldText: el => el.value,
     getContextSentences: compile("getContextSentences"), sentenceDistance: compile("sentenceDistance"),
     getFieldCaretOffset: el => el.selectionStart, errorStillMatches, renderField: () => {},
